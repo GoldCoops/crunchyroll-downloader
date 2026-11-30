@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.7.0
+
+- Added `--episodes` to download only some episodes of a series by the numbers Crunchyroll displays (e.g. `--episodes 1-12,15`). Without `--season`, each season is filtered separately, and `0` selects specials. Since numbering can restart each season or continue from the last one, a selection that matches nothing lists the numbers that season actually has
+- Added `--output-dir` to download into a folder other than the current directory. Each series still gets its own subfolder inside it
+- Added `--temp-dir` to store video, audio and subtitle files before merging somewhere other than the system temp directory, for when that is too small for multi-GB downloads
+- Added `--headless`, which prints one started/finished/failed line per track instead of live progress bars, so output can be piped to a log file without escape codes
+- Decryption now works one fragment at a time instead of loading each whole track into memory, which held every track of an episode in RAM at once and could run smaller machines out of memory ([#37](https://github.com/CuteTenshii/crunchyroll-downloader/issues/37))
+- Streams that can't be decrypted correctly, such as ones that rotate keys partway through or are missing encryption info for some samples, now fail the episode with an error instead of silently leaving seconds of noise in the file. Malformed MP4 data now fails the episode instead of crashing the whole program
+- Episode filenames over 255 bytes are now shortened instead of failing at the merge step with FFmpeg's "Invalid argument" error ([#81](https://github.com/CuteTenshii/crunchyroll-downloader/issues/81)). The episode title is cut first and marked with `…`, and the series name only as a last resort. The full title is still written to the file's metadata
+- An episode that fails partway through, for example on a rate limit, now deletes the tracks it had already downloaded instead of leaving them in the temp directory until it fills up with "disk quota exceeded" errors ([#72](https://github.com/CuteTenshii/crunchyroll-downloader/issues/72))
+- Fixed the `season_number` metadata being set to the episode number
+- Seasons with no downloadable episodes are now skipped instead of crashing
+
 ## 1.6.0
 
 - Added `--download-delay` to wait a minimum time between episode downloads, which helps avoid Crunchyroll's rate limiting on season and batch downloads ([#42](https://github.com/CuteTenshii/crunchyroll-downloader/issues/42), [#57](https://github.com/CuteTenshii/crunchyroll-downloader/issues/57))
