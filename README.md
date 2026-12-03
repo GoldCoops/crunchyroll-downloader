@@ -14,6 +14,7 @@ You won't be banned or anything, I downloaded all Kaguya-Sama seasons to test du
 
 - Supports choosing the audio and subtitles language, including downloading multiple of each into a single file
 - Supports downloading subtitles and captions only, skipping video and audio
+- Supports downloading audio only, saving each dub as its own .m4a file
 - Supports saving subtitles/captions as separate sidecar files instead of muxing them into the MKV
 - Supports converting subtitles/captions to .srt for universal compatibility
 - Supports choosing the audio and video quality
@@ -42,6 +43,8 @@ Check the [latest release](https://github.com/CuteTenshii/crunchyroll-downloader
 Usage of ./crunchyroll-downloader:
   -audio-lang string
         Audio language(s), comma-separated (e.g. "ja-JP,en-US"). Add ALL for every available dub; explicit languages lead, the first available track is default, and ALL alone prefers ja-JP (default "ja-JP")
+  -audio-only
+        Download audio only, skipping video, and save each dub as its own .m4a file. Combine with -subs-only to also get subtitles as separate files
   -audio-quality string
         Audio quality (default "192k")
   -cc-lang string
@@ -65,7 +68,7 @@ Usage of ./crunchyroll-downloader:
   -subs-lang string
         Subtitle language(s), comma-separated (e.g. "fr-FR,ALL"). Add ALL for every available subtitle; explicit languages lead, the first available track is default, and ALL alone prefers en-US (default "en-US")
   -subs-only
-        Download subtitles and captions only, skipping video and audio
+        Download subtitles and captions only, skipping video and audio. Combine with -audio-only to also get the audio
   -subs-separate
         Save subtitles and captions as separate files next to the video instead of muxing them into the MKV
   -subs-srt
@@ -108,7 +111,7 @@ Add `ALL` to any language list to include every available language; listed langu
 ./crunchyroll-downloader --url https://www.crunchyroll.com/watch/GE00198973JAJP/dawn-and-confusion --etp-rt replace_this --audio-lang ja-JP,ALL --subs-lang fr-FR,ALL --cc-lang ALL
 ```
 
-To download only the subtitles/captions, skipping video and audio entirely (each language is saved as its own file, e.g. `Series S01E02 - Title [en-US].ass`, captions get a `[CC]` suffix):
+To download only the subtitles/captions, skipping video and audio entirely (each language is saved as its own file, e.g. `Series S01E02 - Title [1080p] [en-US].ass`, captions get a `[CC]` suffix):
 ```shell
 ./crunchyroll-downloader --url https://www.crunchyroll.com/watch/GE00198973JAJP/dawn-and-confusion --etp-rt replace_this --subs-only --subs-lang en-US,es-419 --cc-lang en-US
 ```
@@ -121,6 +124,11 @@ To download normally but keep the subtitles/captions as separate files next to t
 Add `--subs-srt` to any of the above to convert the subtitles/captions to .srt (instead of Crunchyroll's native .ass/.vtt) for wider player compatibility:
 ```shell
 ./crunchyroll-downloader --url https://www.crunchyroll.com/watch/GE00198973JAJP/dawn-and-confusion --etp-rt replace_this --subs-separate --subs-srt --subs-lang en-US
+```
+
+To download only the audio, skipping video (each dub is saved as its own file, e.g. `Series S01E02 - Title [1080p] [en-US].m4a`, with the AAC audio copied as-is). Add `--subs-only` to get the subtitles as separate files too, e.g. to add dubs and subtitles to your own Blu-ray rips:
+```shell
+./crunchyroll-downloader --url https://www.crunchyroll.com/watch/GE00198973JAJP/dawn-and-confusion --etp-rt replace_this --audio-only --subs-only --audio-lang en-US,es-419 --subs-lang en-US
 ```
 
 If you're getting rate-limited while downloading a season/batch, wait at least this long between each episode:

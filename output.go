@@ -144,6 +144,36 @@ func subsOutputFile(outputFile, locale, format string, isCC bool) string {
 	return fmt.Sprintf("%s [%s].%s", base, tag, ext)
 }
 
+// audioOutputFile returns the output path for a standalone audio track, named
+// the same way as subsOutputFile.
+func audioOutputFile(outputFile, locale string) string {
+	base := strings.TrimSuffix(outputFile, filepath.Ext(outputFile))
+	return fmt.Sprintf("%s [%s].m4a", base, locale)
+}
+
+// exportAudio remuxes each downloaded audio track into its own .m4a file next
+// to videoOutputFile, copying the AAC stream without re-encoding. Used with
+// -audio-only.
+func exportAudio(audioTracks []mediaTrack, videoOutputFile string) {
+	for _, audio := range audioTracks {
+		outputFile := audioOutputFile(videoOutputFile, audio.locale)
+		cmd := exec.Command(ffmpegPath, "-y", "-v", "error", "-i", audio.file,
+			"-map", "0:a:0", "-c", "copy",
+			"-metadata:s:a:0", "language="+languageCodes[audio.locale],
+			"-metadata:s:a:0", "title="+trackTitle(audio.locale),
+			outputFile,
+		)
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		if err := cmd.Run(); err != nil {
+			_ = os.Remove(outputFile)
+			panic(fmt.Sprintf("ffmpeg failed: %s\n%s", err, stderr.String()))
+		}
+		_ = os.Remove(audio.file)
+		fmt.Printf("\nDownload finished! Output file: %s\n", outputFile)
+	}
+}
+
 // convertSubtitleToSRT converts a downloaded subtitle/caption file to SRT via
 // ffmpeg. Used with -subs-srt. A file already in SRT is returned unchanged;
 // otherwise the original temporary file is removed once the conversion

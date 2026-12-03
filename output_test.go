@@ -43,3 +43,10 @@ func TestSubsOutputFile(t *testing.T) {
 		})
 	}
 }
+
+func TestAudioOutputFile(t *testing.T) {
+	got := audioOutputFile("Series/Series S01E02 - Title [1080p].mkv", "ja-JP")
+	if want := "Series/Series S01E02 - Title [1080p] [ja-JP].m4a"; got != want {
+		t.Errorf("audioOutputFile() = %q, want %q", got, want)
+	}
+}
