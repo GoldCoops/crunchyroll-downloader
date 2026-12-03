@@ -357,7 +357,9 @@ func mergeSubtitleAndCaptions(episodes []Episode) (subtitles, captions map[strin
 	captions = map[string]*Subtitle{}
 	for _, ep := range episodes {
 		for locale, sub := range ep.Subtitles {
-			if sub != nil && (subtitles[locale] == nil || subtitles[locale].URL == "") {
+			// A dub's subtitles in its own language only translate on-screen
+			// signs, so prefer another version's full track for that locale.
+			if locale != ep.AudioLocale && sub != nil && (subtitles[locale] == nil || subtitles[locale].URL == "") {
 				subtitles[locale] = sub
 			}
 		}
@@ -365,6 +367,13 @@ func mergeSubtitleAndCaptions(episodes []Episode) (subtitles, captions map[strin
 			if cc != nil && (captions[locale] == nil || captions[locale].URL == "") {
 				captions[locale] = cc
 			}
+		}
+	}
+	// Fall back to the signs-only track when no other version offers the locale.
+	for _, ep := range episodes {
+		locale := ep.AudioLocale
+		if sub := ep.Subtitles[locale]; sub != nil && (subtitles[locale] == nil || subtitles[locale].URL == "") {
+			subtitles[locale] = sub
 		}
 	}
 	return subtitles, captions
@@ -589,6 +598,10 @@ func downloadEpisode(baseContentId string, info EpisodeInfo, audioLangs, subsLan
 		for i, version := range versions {
 			selectedGUIDs[i] = version.contentId
 		}
+		localeByGUID := make(map[string]string, len(guidByLocale))
+		for locale, guid := range guidByLocale {
+			localeByGUID[guid] = locale
+		}
 		for _, guid := range additionalVersionGUIDs(guidByLocale, selectedGUIDs) {
 			ep, release, fetchErr := openStream(guid)
 			if fetchErr != nil {
@@ -599,6 +612,7 @@ func downloadEpisode(baseContentId string, info EpisodeInfo, audioLangs, subsLan
 				continue
 			}
 			release()
+			ep.AudioLocale = localeByGUID[guid]
 			extraEpisodes = append(extraEpisodes, ep)
 		}
 	}
@@ -642,6 +656,7 @@ func downloadEpisode(baseContentId string, info EpisodeInfo, audioLangs, subsLan
 				return
 			}
 			defer release()
+			episode.AudioLocale = version.locale
 			episodes[i] = episode
 
 			manifest, body, err := parseManifest(episode.ManifestURL)

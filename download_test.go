@@ -350,6 +350,44 @@ func TestMergeSubtitleAndCaptions(t *testing.T) {
 	}
 }
 
+func TestMergeSubtitleAndCaptionsSkipsSignsOnly(t *testing.T) {
+	// A dub's subtitles in its own language only cover on-screen signs, so the
+	// English dub's en-US track must lose to the Japanese version's full one.
+	episodes := []Episode{
+		{
+			AudioLocale: "en-US",
+			Subtitles: map[string]*Subtitle{
+				"en-US": {Language: "en-US", Format: "ass", URL: "signs-en"},
+				"de-DE": {Language: "de-DE", Format: "ass", URL: "full-de"},
+			},
+		},
+		{
+			AudioLocale: "ja-JP",
+			Subtitles: map[string]*Subtitle{
+				"en-US": {Language: "en-US", Format: "ass", URL: "full-en"},
+			},
+		},
+		{
+			AudioLocale: "fr-FR",
+			Subtitles: map[string]*Subtitle{
+				"fr-FR": {Language: "fr-FR", Format: "ass", URL: "signs-fr"},
+			},
+		},
+	}
+
+	subtitles, _ := mergeSubtitleAndCaptions(episodes)
+
+	if got := subtitles["en-US"].URL; got != "full-en" {
+		t.Errorf("en-US = %q, want the full track %q", got, "full-en")
+	}
+	if got := subtitles["de-DE"].URL; got != "full-de" {
+		t.Errorf("de-DE = %q, want %q", got, "full-de")
+	}
+	if got := subtitles["fr-FR"].URL; got != "signs-fr" {
+		t.Errorf("fr-FR = %q, want the signs-only fallback %q", got, "signs-fr")
+	}
+}
+
 func TestFilterAvailableLangs(t *testing.T) {
 	available := map[string]*Subtitle{
 		"en-US":  {},

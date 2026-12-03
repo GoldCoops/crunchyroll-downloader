@@ -49,6 +49,9 @@ type Episode struct {
 	Captions map[string]*Subtitle `json:"captions"`
 	// Token to give to the Widevine CDM challenge
 	Token string `json:"token"`
+	// AudioLocale is the dub this playback belongs to. Set by the caller, not
+	// read from the response.
+	AudioLocale string `json:"-"`
 	// Error, empty when there's no error
 	Error EpisodeError `json:"error"`
 	// Reason explains the error (e.g. "Too many requests") when present
