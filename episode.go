@@ -176,3 +176,26 @@ func deleteStream(contentId, sToken string) error {
 	}
 	return nil
 }
+
+// streamSlots caps how many playback streams are open at once, since
+// Crunchyroll rejects any past the account's limit with TOO_MANY_ACTIVE_STREAMS.
+// It is sized from -max-streams in main().
+var streamSlots chan struct{}
+
+// openStream waits for a free stream slot, then opens the playback for id. The
+// returned release deletes the stream and frees its slot.
+func openStream(id string) (Episode, func(), error) {
+	streamSlots <- struct{}{}
+	ep, err := getEpisode(id)
+	if err != nil {
+		<-streamSlots
+		return Episode{}, nil, err
+	}
+	release := func() {
+		if err := deleteStream(id, ep.Token); err != nil {
+			fmt.Printf("Failed to remove the player stream for %s: %v\n", id, err)
+		}
+		<-streamSlots
+	}
+	return ep, release, nil
+}

@@ -20,6 +20,7 @@ var (
 	etpRt         = flag.String("etp-rt", "", "The \"etp_rt\" cookie value of your account")
 	debug         = flag.Bool("debug-manifest", false, "Log raw episode playback JSON and manifest XML")
 	downloadDelay = flag.Duration("download-delay", 0, "Minimum delay between episode downloads, to help avoid Crunchyroll's rate limiting (e.g. \"30s\", \"2m\")")
+	maxStreams    = flag.Int("max-streams", 5, "Maximum playback streams (one per dub) open at once, from 1 to 8. Lower it if downloads fail with TOO_MANY_ACTIVE_STREAMS")
 	output        = flag.String("output-dir", ".", "Target base path for downloading")
 	headless      = flag.Bool("headless", false, "Print a plain started/finished line per track instead of live progress bars, for piping output to a log file")
 	tempDir       = flag.String("temp-dir", "", "Directory for temporary download files (video/audio/subtitles before merging). Defaults to $TMPDIR or the OS default temp directory; set this if that default is too small or slow for multi-GB downloads")
@@ -175,6 +176,12 @@ func main() {
 		fmt.Printf("Invalid -episodes value: %s\n", err)
 		os.Exit(1)
 	}
+
+	if *maxStreams < 1 || *maxStreams > 8 {
+		fmt.Println("-max-streams must be between 1 and 8.")
+		os.Exit(1)
+	}
+	streamSlots = make(chan struct{}, *maxStreams)
 
 	if *etpRt == "" {
 		fmt.Println("You must specify the \"-etp-rt\" option!\n- Open Crunchyroll on your browser and log in.\n- Open developer tools (Ctrl+Shift+I), go to \"Application\", and then \"Cookies\".\n- The value of the \"ept_rt\" cookie is what you need to input into this option.")
