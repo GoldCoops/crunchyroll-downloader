@@ -495,9 +495,21 @@ func downloadEpisode(baseContentId string, info EpisodeInfo, audioLangs, subsLan
 		*videoQuality,
 	))
 
-	if _, statErr := os.Stat(outputFile); statErr == nil {
-		fmt.Printf("Episode %v is already downloaded, skipping...\n", info.EpisodeMetadata.EpisodeNumber)
-		return
+	// -subs-only and -audio-only each pick one part to download, saved as
+	// separate files next to where the MKV would go; together they pick both.
+	// Either way the video is skipped.
+	downloadVideo := !*subsOnly && !*audioOnly
+	downloadAudio := !*subsOnly || *audioOnly
+	if *audioOnly && !*subsOnly {
+		subsLangs, ccLangs = nil, nil
+	}
+	separateSubs := *subsSeparate || !downloadVideo
+
+	if downloadVideo {
+		if _, statErr := os.Stat(outputFile); statErr == nil {
+			fmt.Printf("Episode %v is already downloaded, skipping...\n", info.EpisodeMetadata.EpisodeNumber)
+			return
+		}
 	}
 
 	// Resolve each requested audio locale to its version GUID. Each dub is a
@@ -528,6 +540,22 @@ func downloadEpisode(baseContentId string, info EpisodeInfo, audioLangs, subsLan
 	if len(versions) == 0 {
 		fmt.Printf("! None of the requested audio locales are available for episode %v, aborting this episode.\n", info.EpisodeMetadata.EpisodeNumber)
 		return
+	}
+
+	// With -audio-only, dubs already on disk are skipped like a finished MKV.
+	// Adding -subs-only keeps every version, since each is a subtitle source.
+	if *audioOnly && !*subsOnly {
+		var missing []audioVersion
+		for _, version := range versions {
+			if _, statErr := os.Stat(audioOutputFile(outputFile, version.locale)); statErr != nil {
+				missing = append(missing, version)
+			}
+		}
+		if len(missing) == 0 {
+			fmt.Printf("Episode %v is already downloaded, skipping...\n", info.EpisodeMetadata.EpisodeNumber)
+			return
+		}
+		versions = missing
 	}
 
 	fmt.Printf("Downloading: %s (S%02vE%02v) from %s\n", info.Title, info.EpisodeMetadata.SeasonNumber, info.EpisodeMetadata.EpisodeNumber, info.EpisodeMetadata.SeriesTitle)
@@ -659,6 +687,16 @@ func downloadEpisode(baseContentId string, info EpisodeInfo, audioLangs, subsLan
 			episode.AudioLocale = version.locale
 			episodes[i] = episode
 
+			// Past this point only the subtitle list was needed from the stream.
+			if !downloadAudio {
+				return
+			}
+			if *audioOnly {
+				if _, statErr := os.Stat(audioOutputFile(outputFile, version.locale)); statErr == nil {
+					return
+				}
+			}
+
 			manifest, body, err := parseManifest(episode.ManifestURL)
 			if err != nil {
 				fail(fmt.Errorf("parsing manifest for %s: %w", version.locale, err))
@@ -685,7 +723,7 @@ func downloadEpisode(baseContentId string, info EpisodeInfo, audioLangs, subsLan
 				}
 			}
 
-			if i == 0 {
+			if i == 0 && downloadVideo {
 				// The video and the first audio track share this version's keys,
 				// so they download concurrently with each other and everything
 				// else.
@@ -734,6 +772,15 @@ func downloadEpisode(baseContentId string, info EpisodeInfo, audioLangs, subsLan
 		panic(firstErr)
 	}
 
+	// Versions whose audio wasn't downloaded leave an empty slot.
+	var downloadedAudio []mediaTrack
+	for _, track := range audioTracks {
+		if track.file != "" {
+			downloadedAudio = append(downloadedAudio, track)
+		}
+	}
+	audioTracks = downloadedAudio
+
 	// Merge subtitles and captions across versions. Subtitles (translation
 	// scripts) are usually identical across versions, while captions are the
 	// per-dub transcriptions that only exist on their own version.
@@ -765,6 +812,30 @@ func downloadEpisode(baseContentId string, info EpisodeInfo, audioLangs, subsLan
 		subJobs = append(subJobs, subJob{url: cc.URL, format: cc.Format, locale: locale, isCC: true})
 	}
 
+	// Standalone subtitle files already on disk are skipped. The stat uses the
+	// post-conversion format (-subs-srt forces .srt) so it matches whatever
+	// exportSubtitles will actually write.
+	if separateSubs {
+		finalFormat := func(format string) string {
+			if *subsSRT {
+				return "srt"
+			}
+			return format
+		}
+		var missing []subJob
+		for _, job := range subJobs {
+			if _, statErr := os.Stat(subsOutputFile(outputFile, job.locale, finalFormat(job.format), job.isCC)); statErr != nil {
+				missing = append(missing, job)
+			}
+		}
+		subJobs = missing
+	}
+
+	if !downloadVideo && len(audioTracks) == 0 && len(subJobs) == 0 {
+		fmt.Printf("Episode %v is already downloaded, skipping...\n", info.EpisodeMetadata.EpisodeNumber)
+		return nil
+	}
+
 	subTracks := make([]mediaTrack, len(subJobs))
 	for j, job := range subJobs {
 		wg.Add(1)
@@ -776,7 +847,17 @@ func downloadEpisode(baseContentId string, info EpisodeInfo, audioLangs, subsLan
 				return
 			}
 			addTempFile(file)
-			subTracks[j] = mediaTrack{file: file, locale: job.locale, format: job.format, isCC: job.isCC}
+			format := job.format
+			if *subsSRT {
+				var convErr error
+				file, format, convErr = convertSubtitleToSRT(file, format)
+				if convErr != nil {
+					fail(fmt.Errorf("converting subtitles to srt for %s: %w", trackTitle(job.locale), convErr))
+					return
+				}
+				addTempFile(file)
+			}
+			subTracks[j] = mediaTrack{file: file, locale: job.locale, format: format, isCC: job.isCC}
 		}(j, job)
 	}
 
@@ -788,7 +869,18 @@ func downloadEpisode(baseContentId string, info EpisodeInfo, audioLangs, subsLan
 		fmt.Println("Downloaded subtitles!")
 	}
 
-	mergeEverything(videoFile, audioTracks, subTracks, outputFile, info)
+	if downloadVideo {
+		muxedSubs := subTracks
+		if separateSubs {
+			muxedSubs = nil
+		}
+		mergeEverything(videoFile, audioTracks, muxedSubs, outputFile, info)
+	} else {
+		exportAudio(audioTracks, outputFile)
+	}
+	if separateSubs {
+		exportSubtitles(subTracks, outputFile)
+	}
 	return nil
 }
 
