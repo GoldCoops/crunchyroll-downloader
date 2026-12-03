@@ -83,7 +83,7 @@ func TestParseOnDemand(t *testing.T) {
 		t.Fatalf("video has %d representations, want 2", len(sets[0].Representations))
 	}
 	rep := sets[0].Representations[1]
-	if rep.Height != 1080 || rep.InitRange != "0-1838" || rep.IndexRange != "1839-6130" {
+	if rep.Width != 1920 || rep.Height != 1080 || rep.Codecs != "avc1.640028" || rep.InitRange != "0-1838" || rep.IndexRange != "1839-6130" {
 		t.Fatalf("video 1080p representation = %+v", rep)
 	}
 
@@ -132,20 +132,45 @@ func TestSelectOnDemandRepresentation(t *testing.T) {
 		IsVideo: true,
 		Representations: []onDemandRepresentation{
 			{ID: "720p", Height: 720},
-			{ID: "1080p", Height: 1080},
+			{ID: "1080p-low", Height: 1080, Bandwidth: 4000000},
+			{ID: "1080p-high", Height: 1080, Bandwidth: 8000000},
 		},
 	}
-	if rep, ok := selectOnDemandRepresentation(video, "1080p", true); !ok || rep.ID != "1080p" {
-		t.Fatalf("selectOnDemandRepresentation(video, 1080p) = %+v, %v", rep, ok)
-	}
-
 	audio := onDemandAdaptationSet{
 		Representations: []onDemandRepresentation{
 			{ID: "128k", Bandwidth: 135875},
 			{ID: "192k", Bandwidth: 200315},
+			{ID: "96k", Bandwidth: 99000},
 		},
 	}
-	if rep, ok := selectOnDemandRepresentation(audio, "192k", false); !ok || rep.ID != "192k" {
-		t.Fatalf("selectOnDemandRepresentation(audio, 192k) = %+v, %v", rep, ok)
+
+	tests := []struct {
+		name    string
+		set     onDemandAdaptationSet
+		quality string
+		isVideo bool
+		want    string
+	}{
+		{"video height takes highest bandwidth", video, "1080p", true, "1080p-high"},
+		{"video best", video, "best", true, "1080p-high"},
+		{"video missing height falls back lower", video, "900p", true, "720p"},
+		{"audio specific", audio, "192k", false, "192k"},
+		{"audio best", audio, "best", false, "192k"},
+		{"audio unknown falls back to first", audio, "320k", false, "128k"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rep, err := selectOnDemandRepresentation(tc.set, tc.quality, tc.isVideo)
+			if err != nil || rep.ID != tc.want {
+				t.Fatalf("selectOnDemandRepresentation(%q) = %q, %v; want %q", tc.quality, rep.ID, err, tc.want)
+			}
+		})
+	}
+
+	if _, err := selectOnDemandRepresentation(video, "hd", true); err == nil {
+		t.Fatal("selectOnDemandRepresentation(video, hd) succeeded; want error")
+	}
+	if _, err := selectOnDemandRepresentation(onDemandAdaptationSet{}, "best", false); err == nil {
+		t.Fatal("selectOnDemandRepresentation(empty set) succeeded; want error")
 	}
 }

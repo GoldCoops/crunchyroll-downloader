@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -119,6 +121,29 @@ func episodeFilename(series string, season, episode int, title, quality string) 
 	}
 
 	return truncateFilename(series, maxFilenameBytes-len(tag+suffix)) + tag + suffix
+}
+
+// findDownloadedEpisode returns the MKV already in dir for this episode at any
+// quality, or "" if there is none. A file matches when it is exactly what
+// episodeFilename names the episode at the quality in the file's own tag, so a
+// title shortened to fit that tag still lines up.
+func findDownloadedEpisode(dir, series string, season, episode int, title string) string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return ""
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		open := strings.LastIndex(name, " [")
+		if entry.IsDir() || open < 0 || !strings.HasSuffix(name, "].mkv") {
+			continue
+		}
+		quality := name[open+len(" [") : len(name)-len("].mkv")]
+		if episodeFilename(series, season, episode, title, quality) == name {
+			return filepath.Join(dir, name)
+		}
+	}
+	return ""
 }
 
 // truncateFilename shortens s to at most n bytes without splitting a UTF-8
