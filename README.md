@@ -55,6 +55,8 @@ Usage of ./crunchyroll-downloader:
         Path to a text file with one URL per line
   -headless
         Print a plain started/finished line per track instead of live progress bars, for piping output to a log file
+  -max-streams int
+        Maximum playback streams (one per dub) open at once, from 1 to 8. Lower it if downloads fail with TOO_MANY_ACTIVE_STREAMS (default 5)
   -season int
         Season number. Not used if an episode link is entered
   -subs-lang string
