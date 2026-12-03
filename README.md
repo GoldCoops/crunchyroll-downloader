@@ -17,7 +17,7 @@ You won't be banned or anything, I downloaded all Kaguya-Sama seasons to test du
 - Supports downloading audio only, saving each dub as its own .m4a file
 - Supports saving subtitles/captions as separate sidecar files instead of muxing them into the MKV
 - Supports converting subtitles/captions to .srt for universal compatibility
-- Supports choosing the audio and video quality
+- Supports choosing the audio and video quality, or `best` for the highest available
 - Decrypts Widevine DRM (requires: a `.wvd` file or `client_id.bin` and `private_key.pem` files)
 - Adds metadata (like episode name) to the MKV container
 - Parallel segment downloads (10 workers) for faster downloads
@@ -46,11 +46,11 @@ Usage of ./crunchyroll-downloader:
   -audio-only
         Download audio only, skipping video, and save each dub as its own .m4a file. Combine with -subs-only to also get subtitles as separate files
   -audio-quality string
-        Audio quality (default "192k")
+        Audio quality: "192k", "128k", "96k", or "best" for the highest available (default "192k")
   -cc-lang string
         Closed caption language(s), comma-separated (e.g. "en-US,ALL"). Add ALL for every available caption; downloaded in addition to --subs-lang
   -debug-manifest
-        Log raw episode playback JSON and manifest XML
+        Log raw episode playback JSON and manifest XML, and which video/audio representation each track downloads
   -download-delay duration
         Minimum delay between episode downloads, to help avoid Crunchyroll's rate limiting (e.g. "30s", "2m")
   -episodes string
@@ -76,7 +76,7 @@ Usage of ./crunchyroll-downloader:
   -url string
         URL of the episode/season to download
   -video-quality string
-        Video quality (default "1080p")
+        Video quality: a height such as "720p", or "best" for the highest available. A height the episode doesn't offer falls back to the closest lower one (default "1080p")
 ```
 
 Ex: to download the first season of *Hell's Paradise*:
@@ -129,6 +129,11 @@ Add `--subs-srt` to any of the above to convert the subtitles/captions to .srt (
 To download only the audio, skipping video (each dub is saved as its own file, e.g. `Series S01E02 - Title [1080p] [en-US].m4a`, with the AAC audio copied as-is). Add `--subs-only` to get the subtitles as separate files too, e.g. to add dubs and subtitles to your own Blu-ray rips:
 ```shell
 ./crunchyroll-downloader --url https://www.crunchyroll.com/watch/GE00198973JAJP/dawn-and-confusion --etp-rt replace_this --audio-only --subs-only --audio-lang en-US,es-419 --subs-lang en-US
+```
+
+To download the highest video and audio quality each episode offers instead of the 1080p/192k defaults. A specific height picks the highest-bitrate encode at that resolution, and falls back to the closest lower one when an episode doesn't offer it. Either way, the file is named after the resolution actually downloaded (e.g. `[720p]`). An episode already downloaded at any quality is skipped, so delete the old file to download it again at a different one. Add `--debug-manifest` to log which resolution, bitrate and codec each track actually downloaded:
+```shell
+./crunchyroll-downloader --url https://www.crunchyroll.com/watch/GE00198973JAJP/dawn-and-confusion --etp-rt replace_this --video-quality best --audio-quality best
 ```
 
 If you're getting rate-limited while downloading a season/batch, wait at least this long between each episode:

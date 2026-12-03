@@ -25,7 +25,9 @@ type onDemandMPD struct {
 			Representations []struct {
 				ID          string `xml:"id,attr"`
 				Bandwidth   uint64 `xml:"bandwidth,attr"`
+				Width       uint64 `xml:"width,attr"`
 				Height      uint64 `xml:"height,attr"`
+				Codecs      string `xml:"codecs,attr"`
 				BaseURL     string `xml:"BaseURL"`
 				SegmentBase struct {
 					IndexRange     string `xml:"indexRange,attr"`
@@ -41,7 +43,9 @@ type onDemandMPD struct {
 type onDemandRepresentation struct {
 	ID         string
 	Bandwidth  uint64
+	Width      uint64
 	Height     uint64
+	Codecs     string
 	BaseURL    string
 	InitRange  string
 	IndexRange string
@@ -80,7 +84,9 @@ func parseOnDemand(body []byte) ([]onDemandAdaptationSet, error) {
 			set.Representations = append(set.Representations, onDemandRepresentation{
 				ID:         rep.ID,
 				Bandwidth:  rep.Bandwidth,
+				Width:      rep.Width,
 				Height:     rep.Height,
+				Codecs:     rep.Codecs,
 				BaseURL:    rep.BaseURL,
 				InitRange:  rep.SegmentBase.Initialization.Range,
 				IndexRange: rep.SegmentBase.IndexRange,
@@ -108,49 +114,51 @@ func parseByteRange(r string) (start, end int64, err error) {
 	return start, end, nil
 }
 
-// selectOnDemandRepresentation picks the representation matching the requested
-// quality, falling back to the first one. Video is matched by height, audio by
-// bandwidth, mirroring the segmented manifest selection.
-func selectOnDemandRepresentation(set onDemandAdaptationSet, quality string, isVideo bool) (onDemandRepresentation, bool) {
+// selectOnDemandRepresentation picks the representation to download for
+// quality, ranking video and "best" audio the same way as segmented manifests.
+// A specific audio quality is matched by bandwidth, falling back to the first
+// representation.
+func selectOnDemandRepresentation(set onDemandAdaptationSet, quality string, isVideo bool) (onDemandRepresentation, error) {
 	if len(set.Representations) == 0 {
-		return onDemandRepresentation{}, false
+		return onDemandRepresentation{}, fmt.Errorf("no %s representation available", videoOrAudio(isVideo))
 	}
 
-	if isVideo {
-		if target, err := strconv.ParseInt(strings.ReplaceAll(quality, "p", ""), 10, 64); err == nil {
-			for _, rep := range set.Representations {
-				if rep.Height == uint64(target) {
-					return rep, true
-				}
-			}
+	if isVideo || isBestQuality(quality) {
+		rends := make([]rendition, len(set.Representations))
+		for i, rep := range set.Representations {
+			rends[i] = rendition{height: rep.Height, bandwidth: rep.Bandwidth}
 		}
-	} else {
-		target := strings.ReplaceAll(quality, "k", "")
-		for _, rep := range set.Representations {
-			switch target {
-			case "192":
-				if rep.Bandwidth >= 192000 {
-					return rep, true
-				}
-			case "128":
-				if rep.Bandwidth >= 128000 {
-					return rep, true
-				}
-			case "96":
-				if rep.Bandwidth >= 96000 {
-					return rep, true
-				}
+		if !isVideo {
+			return set.Representations[pickBestAudio(rends)], nil
+		}
+		i, err := pickVideo(rends, quality)
+		if err != nil {
+			return onDemandRepresentation{}, err
+		}
+		return set.Representations[i], nil
+	}
+
+	target := strings.ReplaceAll(quality, "k", "")
+	for _, rep := range set.Representations {
+		switch target {
+		case "192":
+			if rep.Bandwidth >= 192000 {
+				return rep, nil
+			}
+		case "128":
+			if rep.Bandwidth >= 128000 {
+				return rep, nil
+			}
+		case "96":
+			if rep.Bandwidth >= 96000 {
+				return rep, nil
 			}
 		}
 	}
 
 	first := set.Representations[0]
-	kind := "Audio"
-	if isVideo {
-		kind = "Video"
-	}
-	fmt.Printf("%s quality %s not found, deferring to %s\n", kind, quality, first.ID)
-	return first, true
+	fmt.Printf("Audio quality %s not found, deferring to %s\n", quality, first.ID)
+	return first, nil
 }
 
 // onDemandRequest performs a GET, optionally with a byte range, adding the same
@@ -268,26 +276,15 @@ func tempMediaFile(isVideo bool) string {
 	return name
 }
 
-// downloadOnDemandAdaptation finds the requested video or audio adaptation set,
-// selects a representation and downloads it.
-func downloadOnDemandAdaptation(title string, sets []onDemandAdaptationSet, isVideo bool, quality string, keys []*widevine.Key) (string, error) {
-	var chosen *onDemandAdaptationSet
-	for i := range sets {
-		if sets[i].IsVideo == isVideo {
-			chosen = &sets[i]
-			break
+// selectOnDemandAdaptation finds the video or audio adaptation set and selects
+// the representation to download from it.
+func selectOnDemandAdaptation(sets []onDemandAdaptationSet, isVideo bool, quality string) (onDemandRepresentation, error) {
+	for _, set := range sets {
+		if set.IsVideo == isVideo {
+			return selectOnDemandRepresentation(set, quality, isVideo)
 		}
 	}
-	if chosen == nil {
-		return "", fmt.Errorf("no %s adaptation set in on-demand manifest", videoOrAudio(isVideo))
-	}
-
-	rep, ok := selectOnDemandRepresentation(*chosen, quality, isVideo)
-	if !ok {
-		return "", fmt.Errorf("no %s representation available", videoOrAudio(isVideo))
-	}
-
-	return downloadOnDemandParts(title, rep, isVideo, keys)
+	return onDemandRepresentation{}, fmt.Errorf("no %s adaptation set in on-demand manifest", videoOrAudio(isVideo))
 }
 
 func videoOrAudio(isVideo bool) string {

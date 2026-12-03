@@ -14,15 +14,15 @@ var (
 	audioLang     = flag.String("audio-lang", "ja-JP", "Audio language(s), comma-separated (e.g. \"ja-JP,en-US\"). Add ALL for every available dub; explicit languages lead, the first available track is default, and ALL alone prefers ja-JP")
 	subtitlesLang = flag.String("subs-lang", "en-US", "Subtitle language(s), comma-separated (e.g. \"fr-FR,ALL\"). Add ALL for every available subtitle; explicit languages lead, the first available track is default, and ALL alone prefers en-US")
 	ccLang        = flag.String("cc-lang", "", "Closed caption language(s), comma-separated (e.g. \"en-US,ALL\"). Add ALL for every available caption; downloaded in addition to --subs-lang")
-	videoQuality  = flag.String("video-quality", "1080p", "Video quality")
-	audioQuality  = flag.String("audio-quality", "192k", "Audio quality")
+	videoQuality  = flag.String("video-quality", "1080p", "Video quality: a height such as \"720p\", or \"best\" for the highest available. A height the episode doesn't offer falls back to the closest lower one")
+	audioQuality  = flag.String("audio-quality", "192k", "Audio quality: \"192k\", \"128k\", \"96k\", or \"best\" for the highest available")
 	subsOnly      = flag.Bool("subs-only", false, "Download subtitles and captions only, skipping video and audio. Combine with -audio-only to also get the audio")
 	subsSeparate  = flag.Bool("subs-separate", false, "Save subtitles and captions as separate files next to the video instead of muxing them into the MKV")
 	audioOnly     = flag.Bool("audio-only", false, "Download audio only, skipping video, and save each dub as its own .m4a file. Combine with -subs-only to also get subtitles as separate files")
 	subsSRT       = flag.Bool("subs-srt", false, "Convert downloaded subtitles and captions to .srt instead of keeping their original format (e.g. .ass, .vtt)")
 	seasonNumber  = flag.Int("season", 0, "Season number. Not used if an episode link is entered")
 	etpRt         = flag.String("etp-rt", "", "The \"etp_rt\" cookie value of your account")
-	debug         = flag.Bool("debug-manifest", false, "Log raw episode playback JSON and manifest XML")
+	debug         = flag.Bool("debug-manifest", false, "Log raw episode playback JSON and manifest XML, and which video/audio representation each track downloads")
 	downloadDelay = flag.Duration("download-delay", 0, "Minimum delay between episode downloads, to help avoid Crunchyroll's rate limiting (e.g. \"30s\", \"2m\")")
 	maxStreams    = flag.Int("max-streams", 5, "Maximum playback streams (one per dub) open at once, from 1 to 8. Lower it if downloads fail with TOO_MANY_ACTIVE_STREAMS")
 	output        = flag.String("output-dir", ".", "Target base path for downloading")
@@ -178,6 +178,11 @@ func main() {
 	episodeRanges, err := parseEpisodeSelection(*episodesSpec)
 	if err != nil {
 		fmt.Printf("Invalid -episodes value: %s\n", err)
+		os.Exit(1)
+	}
+
+	if _, err := videoHeight(*videoQuality); err != nil {
+		fmt.Printf("Invalid -video-quality value: %s\n", err)
 		os.Exit(1)
 	}
 

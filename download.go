@@ -271,30 +271,46 @@ func downloadParts(title string, baseUrl, representationId *string, set *mpd.Ada
 // downloadAudioTrack downloads a version's audio representation into a temporary
 // file. sets is non-nil only for on-demand manifests.
 func downloadAudioTrack(manifest *mpd.MPD, sets []onDemandAdaptationSet, locale, quality string, keys []*widevine.Key) (string, error) {
-	title := "Downloading " + trackTitle(locale) + " audio"
+	track := trackTitle(locale) + " audio"
+	title := "Downloading " + track
 	if isOnDemand(manifest) {
-		return downloadOnDemandAdaptation(title, sets, false, quality, keys)
+		rep, err := selectOnDemandAdaptation(sets, false, quality)
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", track, err)
+		}
+		logSelection(track, rep.ID, 0, 0, rep.Bandwidth, rep.Codecs)
+		return downloadOnDemandParts(title, rep, false, keys)
 	}
 	audioSet := manifest.Period[0].AdaptationSets[1]
-	audioBaseUrl, audioRepresentationId := getBaseUrl(audioSet, false, quality)
-	if audioBaseUrl == nil {
-		return "", fmt.Errorf("failed to get the audio base URL for %s, maybe the audio quality you entered is wrong?", locale)
+	rep, err := selectRepresentation(audioSet, false, quality)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", track, err)
 	}
-	return downloadParts(title, audioBaseUrl, audioRepresentationId, audioSet, keys)
+	logSelection(track, *rep.ID, 0, 0, uintValue(rep.Bandwidth), stringValue(rep.Codecs))
+	return downloadParts(title, &rep.BaseURL[0].Value, rep.ID, audioSet, keys)
 }
 
-// downloadVideoTrack downloads the video representation into a temporary file.
+// downloadVideoTrack downloads the video representation into a temporary file
+// and returns the height it was downloaded at, or 0 if the manifest omits it.
 // The video track is identical across dubs, so it is downloaded only once.
-func downloadVideoTrack(manifest *mpd.MPD, sets []onDemandAdaptationSet, quality string, keys []*widevine.Key) (string, error) {
+func downloadVideoTrack(manifest *mpd.MPD, sets []onDemandAdaptationSet, quality string, keys []*widevine.Key) (string, uint64, error) {
 	if isOnDemand(manifest) {
-		return downloadOnDemandAdaptation("Downloading video", sets, true, quality, keys)
+		rep, err := selectOnDemandAdaptation(sets, true, quality)
+		if err != nil {
+			return "", 0, err
+		}
+		logSelection("video", rep.ID, rep.Width, rep.Height, rep.Bandwidth, rep.Codecs)
+		file, err := downloadOnDemandParts("Downloading video", rep, true, keys)
+		return file, rep.Height, err
 	}
 	videoSet := manifest.Period[0].AdaptationSets[0]
-	baseUrl, representationId := getBaseUrl(videoSet, true, quality)
-	if baseUrl == nil {
-		return "", fmt.Errorf("failed to get the video base URL, maybe the video quality you entered is wrong?")
+	rep, err := selectRepresentation(videoSet, true, quality)
+	if err != nil {
+		return "", 0, err
 	}
-	return downloadParts("Downloading video", baseUrl, representationId, videoSet, keys)
+	logSelection("video", *rep.ID, uintValue(rep.Width), uintValue(rep.Height), uintValue(rep.Bandwidth), stringValue(rep.Codecs))
+	file, err := downloadParts("Downloading video", &rep.BaseURL[0].Value, rep.ID, videoSet, keys)
+	return file, uintValue(rep.Height), err
 }
 
 func downloadSubs(url, format string) (string, error) {
@@ -505,9 +521,12 @@ func downloadEpisode(baseContentId string, info EpisodeInfo, audioLangs, subsLan
 	}
 	separateSubs := *subsSeparate || !downloadVideo
 
+	// The MKV is named after the resolution it actually downloaded at, which
+	// "best" or an unavailable height can't predict, so a copy at any quality
+	// counts as downloaded.
 	if downloadVideo {
-		if _, statErr := os.Stat(outputFile); statErr == nil {
-			fmt.Printf("Episode %v is already downloaded, skipping...\n", info.EpisodeMetadata.EpisodeNumber)
+		if existing := findDownloadedEpisode(filepath.Join(baseDirectory, cleanSeriesTitle), cleanSeriesTitle, info.EpisodeMetadata.SeasonNumber, info.EpisodeMetadata.EpisodeNumber, cleanEpisodeTitle); existing != "" {
+			fmt.Printf("Episode %v is already downloaded as %s, skipping...\n", info.EpisodeMetadata.EpisodeNumber, filepath.Base(existing))
 			return
 		}
 	}
@@ -651,6 +670,7 @@ func downloadEpisode(baseContentId string, info EpisodeInfo, audioLangs, subsLan
 	episodes := make([]Episode, len(versions))
 	audioTracks := make([]mediaTrack, len(versions))
 	var videoFile string
+	var downloadedHeight uint64
 
 	var (
 		wg       sync.WaitGroup
@@ -728,13 +748,14 @@ func downloadEpisode(baseContentId string, info EpisodeInfo, audioLangs, subsLan
 				// so they download concurrently with each other and everything
 				// else.
 				type trackResult struct {
-					file string
-					err  error
+					file   string
+					height uint64
+					err    error
 				}
 				videoCh := make(chan trackResult, 1)
 				go func() {
-					file, err := downloadVideoTrack(manifest, sets, *videoQuality, keys)
-					videoCh <- trackResult{file, err}
+					file, height, err := downloadVideoTrack(manifest, sets, *videoQuality, keys)
+					videoCh <- trackResult{file, height, err}
 				}()
 
 				audioFile, err := downloadAudioTrack(manifest, sets, version.locale, *audioQuality, keys)
@@ -753,7 +774,7 @@ func downloadEpisode(baseContentId string, info EpisodeInfo, audioLangs, subsLan
 					fail(video.err)
 					return
 				}
-				videoFile = video.file
+				videoFile, downloadedHeight = video.file, video.height
 				addTempFile(videoFile)
 			} else {
 				audioFile, err := downloadAudioTrack(manifest, sets, version.locale, *audioQuality, keys)
@@ -770,6 +791,18 @@ func downloadEpisode(baseContentId string, info EpisodeInfo, audioLangs, subsLan
 	wg.Wait()
 	if firstErr != nil {
 		panic(firstErr)
+	}
+
+	// Name the MKV, and any subtitles saved beside it, after the resolution
+	// actually downloaded rather than the one requested.
+	if downloadVideo && downloadedHeight > 0 {
+		outputFile = filepath.Join(baseDirectory, cleanSeriesTitle, episodeFilename(
+			cleanSeriesTitle,
+			info.EpisodeMetadata.SeasonNumber,
+			info.EpisodeMetadata.EpisodeNumber,
+			cleanEpisodeTitle,
+			fmt.Sprintf("%dp", downloadedHeight),
+		))
 	}
 
 	// Versions whose audio wasn't downloaded leave an empty slot.

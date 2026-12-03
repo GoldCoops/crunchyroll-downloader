@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -107,5 +109,53 @@ func TestTruncateFilename(t *testing.T) {
 				t.Errorf("truncateFilename(%q, %d) = %q, want %q", tc.in, tc.n, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestFindDownloadedEpisode(t *testing.T) {
+	dir := t.TempDir()
+	longTitle := strings.Repeat("A very long episode title ", 12)
+	files := []string{
+		episodeFilename("Frieren", 1, 8, "Frieren the Slayer", "720p"),
+		episodeFilename("Frieren", 1, 0, "Special One", "1080p"),
+		episodeFilename("Frieren", 1, 3, longTitle, "720p"),
+		"Frieren S01E09 - Hero [1080p] [en-US].ass",
+		"Frieren S01E09 - Hero [1080p] [en-US].m4a",
+		"Frieren S01E10 - Bracketed [Part 1] [480p].mkv",
+	}
+	for _, name := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	tests := []struct {
+		name    string
+		episode int
+		title   string
+		want    string
+	}{
+		{"other quality matches", 8, "Frieren the Slayer", files[0]},
+		{"special with another title doesn't match", 0, "Special Two", ""},
+		{"title shortened for its own tag matches", 3, longTitle, files[2]},
+		{"sidecar files don't count", 9, "Hero", ""},
+		{"brackets in title", 10, "Bracketed [Part 1]", files[5]},
+		{"missing episode", 11, "Nothing", ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := findDownloadedEpisode(dir, "Frieren", 1, tc.episode, tc.title)
+			want := ""
+			if tc.want != "" {
+				want = filepath.Join(dir, tc.want)
+			}
+			if got != want {
+				t.Errorf("findDownloadedEpisode(E%02d) = %q, want %q", tc.episode, got, want)
+			}
+		})
+	}
+
+	if got := findDownloadedEpisode(filepath.Join(dir, "missing"), "Frieren", 1, 8, "Frieren the Slayer"); got != "" {
+		t.Errorf("findDownloadedEpisode(missing dir) = %q, want \"\"", got)
 	}
 }
