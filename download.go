@@ -495,9 +495,16 @@ func downloadEpisode(baseContentId string, info EpisodeInfo, audioLangs, subsLan
 		*videoQuality,
 	))
 
-	if _, statErr := os.Stat(outputFile); statErr == nil {
-		fmt.Printf("Episode %v is already downloaded, skipping...\n", info.EpisodeMetadata.EpisodeNumber)
-		return
+	// -subs-only skips the video and audio and saves subtitles as separate
+	// files next to where the MKV would go.
+	downloadVideo := !*subsOnly
+	separateSubs := *subsSeparate || *subsOnly
+
+	if downloadVideo {
+		if _, statErr := os.Stat(outputFile); statErr == nil {
+			fmt.Printf("Episode %v is already downloaded, skipping...\n", info.EpisodeMetadata.EpisodeNumber)
+			return
+		}
 	}
 
 	// Resolve each requested audio locale to its version GUID. Each dub is a
@@ -659,6 +666,11 @@ func downloadEpisode(baseContentId string, info EpisodeInfo, audioLangs, subsLan
 			episode.AudioLocale = version.locale
 			episodes[i] = episode
 
+			// -subs-only only needs the subtitle list from the stream.
+			if !downloadVideo {
+				return
+			}
+
 			manifest, body, err := parseManifest(episode.ManifestURL)
 			if err != nil {
 				fail(fmt.Errorf("parsing manifest for %s: %w", version.locale, err))
@@ -765,6 +777,30 @@ func downloadEpisode(baseContentId string, info EpisodeInfo, audioLangs, subsLan
 		subJobs = append(subJobs, subJob{url: cc.URL, format: cc.Format, locale: locale, isCC: true})
 	}
 
+	// Standalone subtitle files already on disk are skipped. The stat uses the
+	// post-conversion format (-subs-srt forces .srt) so it matches whatever
+	// exportSubtitles will actually write.
+	if separateSubs {
+		finalFormat := func(format string) string {
+			if *subsSRT {
+				return "srt"
+			}
+			return format
+		}
+		var missing []subJob
+		for _, job := range subJobs {
+			if _, statErr := os.Stat(subsOutputFile(outputFile, job.locale, finalFormat(job.format), job.isCC)); statErr != nil {
+				missing = append(missing, job)
+			}
+		}
+		subJobs = missing
+	}
+
+	if *subsOnly && len(subJobs) == 0 {
+		fmt.Printf("Episode %v is already downloaded, skipping...\n", info.EpisodeMetadata.EpisodeNumber)
+		return nil
+	}
+
 	subTracks := make([]mediaTrack, len(subJobs))
 	for j, job := range subJobs {
 		wg.Add(1)
@@ -776,7 +812,17 @@ func downloadEpisode(baseContentId string, info EpisodeInfo, audioLangs, subsLan
 				return
 			}
 			addTempFile(file)
-			subTracks[j] = mediaTrack{file: file, locale: job.locale, format: job.format, isCC: job.isCC}
+			format := job.format
+			if *subsSRT {
+				var convErr error
+				file, format, convErr = convertSubtitleToSRT(file, format)
+				if convErr != nil {
+					fail(fmt.Errorf("converting subtitles to srt for %s: %w", trackTitle(job.locale), convErr))
+					return
+				}
+				addTempFile(file)
+			}
+			subTracks[j] = mediaTrack{file: file, locale: job.locale, format: format, isCC: job.isCC}
 		}(j, job)
 	}
 
@@ -788,7 +834,16 @@ func downloadEpisode(baseContentId string, info EpisodeInfo, audioLangs, subsLan
 		fmt.Println("Downloaded subtitles!")
 	}
 
-	mergeEverything(videoFile, audioTracks, subTracks, outputFile, info)
+	if downloadVideo {
+		muxedSubs := subTracks
+		if separateSubs {
+			muxedSubs = nil
+		}
+		mergeEverything(videoFile, audioTracks, muxedSubs, outputFile, info)
+	}
+	if separateSubs {
+		exportSubtitles(subTracks, outputFile)
+	}
 	return nil
 }
 
